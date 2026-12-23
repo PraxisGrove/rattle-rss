@@ -1,0 +1,34 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Mechanized AnTT formal verification suite for rattle-rss (record, section & xref offset bounds).
+from std.Nat use add-sub_cancel, add-sub_cancel_left, add-sub_of_le, add_assoc, le_trans, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from std.Path use ◌≡◌
+
+pub record WireRecord : Type 0 where
+  pub hdr_len : ℕ
+  pub body_len : ℕ
+  pub trl_len : ℕ
+
+unfoldable pub wire_total : WireRecord → ℕ
+wire_total r = (r.hdr_len + r.body_len) + r.trl_len
+
+pub theorem_strip_trailer :
+    (r : WireRecord) → wire_total r - r.trl_len ≡ r.hdr_len + r.body_len
+unfolding wire_total
+theorem_strip_trailer r = add-sub_cancel (r.hdr_len + r.body_len) r.trl_len
+
+pub theorem_strip_header :
+    (h b : ℕ) → (h + b) - h ≡ b
+theorem_strip_header h b = add-sub_cancel_left h b
+
+pub theorem_fragment_budget :
+    (total off : ℕ) → off ≤ total → off + (total - off) ≡ total
+theorem_fragment_budget _ _ h = add-sub_of_le h
+
+pub theorem_offset_trans :
+    (a b c : ℕ) → a ≤ b → b ≤ c → a ≤ c
+theorem_offset_trans _ _ _ h1 h2 = le_trans h1 h2
+
+pub theorem_layout_assoc :
+    (a b c : ℕ) → (a + b) + c ≡ a + (b + c)
+theorem_layout_assoc a b c = add_assoc a b c

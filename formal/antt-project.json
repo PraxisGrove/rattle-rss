@@ -1,0 +1,6 @@
+{
+  "name": "rattle_rss_formal",
+  "mounts": {
+    "std": "../.antt-std"
+  }
+}

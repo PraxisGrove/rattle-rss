@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! `rattle-rss`: Pure-Rattle RSS 2.0 & RFC 4287 Atom 1.0 Syndication Feed Generator & Parser.
+//!
+//! Zero external dependencies, zero `unsafe`:
+//! - Strict XML 1.0 entity escaping & unescaping (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`)
+//! - RSS 2.0 `<rss version="2.0"><channel><item>` emitter (`to_rss2`)
+//! - RFC 4287 Atom 1.0 `<feed xmlns="http://www.w3.org/2005/Atom"><entry>` emitter (`to_atom1`)
+//! - Lightweight feed parser extracting channel/feed metadata & item/entry records round-trip.
+
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+use std::string::String;
+use std::vec::Vec;
+
+/// Escapes special XML characters to prevent XML injection.
+pub fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Unescapes standard XML entities.
+pub fn xml_unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'&' {
+            if s[i..].starts_with("&amp;") {
+                out.push('&');
+                i += 5;
+                continue;
+            } else if s[i..].starts_with("&lt;") {
+                out.push('<');
+                i += 4;
+                continue;
+            } else if s[i..].starts_with("&gt;") {
+                out.push('>');
+                i += 4;
+                continue;
+            } else if s[i..].starts_with("&quot;") {
+                out.push('"');
+                i += 6;
+                continue;
+            } else if s[i..].starts_with("&apos;") {
+                out.push('\'');
+                i += 6;
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// A single syndication entry (maps to RSS `<item>` or Atom `<entry>`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FeedEntry {
+    pub id: String,
+    pub title: String,
+    pub link: String,
+    pub summary: String,
+    pub published_rfc3339: String,
+    pub author: Option<String>,
+}
+
+/// A syndication feed capable of emitting both RSS 2.0 and RFC 4287 Atom 1.0 XML.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyndicationFeed {
+    pub id: String,
+    pub title: String,
+    pub link: String,
+    pub description: String,
+    pub updated_rfc3339: String,
+    pub entries: Vec<FeedEntry>,
+}
+
+impl SyndicationFeed {
+    pub fn new(id: &str, title: &str, link: &str, description: &str, updated_rfc3339: &str) -> SyndicationFeed {
+        SyndicationFeed {
+            id: String::from(id),
+            title: String::from(title),
+            link: String::from(link),
+            description: String::from(description),
+            updated_rfc3339: String::from(updated_rfc3339),
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn add_entry(&mut self, entry: FeedEntry) {
+        self.entries.push(entry);
+    }
+
+    /// Renders an RSS 2.0 XML document.
+    pub fn to_rss2(&self) -> String {
+        let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        out.push_str("<rss version=\"2.0\">\n<channel>\n");
+        out.push_str(&format!("  <title>{}</title>\n", xml_escape(&self.title)));
+        out.push_str(&format!("  <link>{}</link>\n", xml_escape(&self.link)));
+        out.push_str(&format!("  <description>{}</description>\n", xml_escape(&self.description)));
+        out.push_str(&format!("  <lastBuildDate>{}</lastBuildDate>\n", xml_escape(&self.updated_rfc3339)));
+        for e in &self.entries {
+            out.push_str("  <item>\n");
+            out.push_str(&format!("    <guid isPermaLink=\"false\">{}</guid>\n", xml_escape(&e.id)));
+            out.push_str(&format!("    <title>{}</title>\n", xml_escape(&e.title)));
+            out.push_str(&format!("    <link>{}</link>\n", xml_escape(&e.link)));
+            out.push_str(&format!("    <description>{}</description>\n", xml_escape(&e.summary)));
+            out.push_str(&format!("    <pubDate>{}</pubDate>\n", xml_escape(&e.published_rfc3339)));
+            if let Some(ref a) = e.author {
+                out.push_str(&format!("    <author>{}</author>\n", xml_escape(a)));
+            }
+            out.push_str("  </item>\n");
+        }
+        out.push_str("</channel>\n</rss>\n");
+        out
+    }
+
+    /// Renders an RFC 4287 Atom 1.0 XML document.
+    pub fn to_atom1(&self) -> String {
+        let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        out.push_str("<feed xmlns=\"http://www.w3.org/2005/Atom\">\n");
+        out.push_str(&format!("  <id>{}</id>\n", xml_escape(&self.id)));
+        out.push_str(&format!("  <title>{}</title>\n", xml_escape(&self.title)));
+        out.push_str(&format!("  <subtitle>{}</subtitle>\n", xml_escape(&self.description)));
+        out.push_str(&format!("  <link href=\"{}\"/>\n", xml_escape(&self.link)));
+        out.push_str(&format!("  <updated>{}</updated>\n", xml_escape(&self.updated_rfc3339)));
+        for e in &self.entries {
+            out.push_str("  <entry>\n");
+            out.push_str(&format!("    <id>{}</id>\n", xml_escape(&e.id)));
+            out.push_str(&format!("    <title>{}</title>\n", xml_escape(&e.title)));
+            out.push_str(&format!("    <link href=\"{}\"/>\n", xml_escape(&e.link)));
+            out.push_str(&format!("    <updated>{}</updated>\n", xml_escape(&e.published_rfc3339)));
+            out.push_str(&format!("    <summary>{}</summary>\n", xml_escape(&e.summary)));
+            if let Some(ref a) = e.author {
+                out.push_str(&format!("    <author><name>{}</name></author>\n", xml_escape(a)));
+            }
+            out.push_str("  </entry>\n");
+        }
+        out.push_str("</feed>\n");
+        out
+    }
+}
+
+fn extract_tag(block: &str, tag: &str) -> Option<String> {
+    let open = format!("<{}", tag);
+    let close = format!("</{}>", tag);
+    let start = block.find(&open)?;
+    let gt = block[start..].find('>')? + start + 1;
+    let end = block[gt..].find(&close)? + gt;
+    Some(xml_unescape(block[gt..end].trim()))
+}
+
+fn extract_href(block: &str) -> Option<String> {
+    let pos = block.find("<link ")?;
+    let sub = &block[pos..];
+    let hp = sub.find("href=\"")?;
+    let rest = &sub[hp + 6..];
+    let end = rest.find('"')?;
+    Some(xml_unescape(&rest[..end]))
+}
+
+/// Parses RSS 2.0 `<item>` or Atom 1.0 `<entry>` blocks back into `FeedEntry` records.
+pub fn parse_feed_entries(xml: &str) -> Vec<FeedEntry> {
+    let mut entries = Vec::new();
+    let (open_blk, close_blk, is_atom) = if xml.contains("<entry>") {
+        ("<entry>", "</entry>", true)
+    } else {
+        ("<item>", "</item>", false)
+    };
+    let mut cursor = xml;
+    while let Some(s) = cursor.find(open_blk) {
+        let after = &cursor[s + open_blk.len()..];
+        let Some(e) = after.find(close_blk) else {
+            break;
+        };
+        let blk = &after[..e];
+        let id = if is_atom {
+            extract_tag(blk, "id").unwrap_or_default()
+        } else {
+            extract_tag(blk, "guid").unwrap_or_default()
+        };
+        let title = extract_tag(blk, "title").unwrap_or_default();
+        let link = if is_atom {
+            extract_href(blk).unwrap_or_default()
+        } else {
+            extract_tag(blk, "link").unwrap_or_default()
+        };
+        let summary = if is_atom {
+            extract_tag(blk, "summary").unwrap_or_default()
+        } else {
+            extract_tag(blk, "description").unwrap_or_default()
+        };
+        let published_rfc3339 = if is_atom {
+            extract_tag(blk, "updated").unwrap_or_default()
+        } else {
+            extract_tag(blk, "pubDate").unwrap_or_default()
+        };
+        let author = if is_atom {
+            extract_tag(blk, "name")
+        } else {
+            extract_tag(blk, "author")
+        };
+        entries.push(FeedEntry {
+            id,
+            title,
+            link,
+            summary,
+            published_rfc3339,
+            author,
+        });
+        cursor = &after[e + close_blk.len()..];
+    }
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rss2_and_atom1_roundtrip_with_xml_escaping() {
+        let mut feed = SyndicationFeed::new(
+            "urn:feed:trades:1",
+            "Market Trades & Fills",
+            "https://exchange.example/feeds/trades",
+            "Real-time settled calls <v2>",
+            "2026-12-23T00:00:00Z",
+        );
+        feed.add_entry(FeedEntry {
+            id: String::from("trade-101"),
+            title: String::from("MODEL_A filled @ 10000 & 500 units"),
+            link: String::from("https://exchange.example/trades/101"),
+            summary: String::from("Seller <s1> settled 500 units"),
+            published_rfc3339: String::from("2026-12-23T00:01:00Z"),
+            author: Some(String::from("matching-engine")),
+        });
+
+        let rss = feed.to_rss2();
+        assert!(rss.contains("<rss version=\"2.0\">") && rss.contains("&amp;") && rss.contains("&lt;s1&gt;"));
+        let parsed_rss = parse_feed_entries(&rss);
+        assert_eq!(parsed_rss, feed.entries);
+
+        let atom = feed.to_atom1();
+        assert!(atom.contains("http://www.w3.org/2005/Atom") && atom.contains("<entry>"));
+        let parsed_atom = parse_feed_entries(&atom);
+        assert_eq!(parsed_atom, feed.entries);
+    }
+}
